@@ -1,0 +1,34 @@
+{
+    "topics": [
+        {
+            "name": "cnc.telemetry",
+            "partitions": 3,
+            "cleanup_policy": "delete"
+        },
+        {
+            "name": "cnc.failures",
+            "partitions": 3,
+            "cleanup_policy": "delete"
+        },
+        {
+            "name": "cnc.maintenance",
+            "partitions": 3,
+            "cleanup_policy": "delete"
+        },
+        {
+            "name": "cnc.quality",
+            "partitions": 3,
+            "cleanup_policy": "delete"
+        },
+        {
+            "name": "cnc.orders",
+            "partitions": 3,
+            "cleanup_policy": "delete"
+        },
+        {
+            "name": "cnc.alerts",
+            "partitions": 3,
+            "cleanup_policy": "delete"
+        }
+    ]
+}

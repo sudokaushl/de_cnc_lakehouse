@@ -1,0 +1,202 @@
+services:
+
+  minio:
+    image: minio/minio:latest
+    container_name: minio
+    command: server /data --console-address ":9001"
+    environment:
+      - MINIO_ROOT_USER=minio
+      - MINIO_ROOT_PASSWORD=minio123
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - /Users/madara/Data/datalake:/data
+    networks:
+      - lakehouse
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 30s
+      retries: 5
+      start_period: 30s
+
+  catalog-db:
+    image: postgres:16-alpine
+    container_name: polaris-db
+    environment:
+      POSTGRES_DB: polaris
+      POSTGRES_USER: polaris
+      POSTGRES_PASSWORD: polaris123
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - lakehouse
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U polaris"]
+      interval: 5s
+      retries: 10
+
+  catalog-bootstrap:
+    image: apache/polaris-admin-tool:latest
+    container_name: catalog-bootstrap
+    depends_on:
+      catalog-db:
+        condition: service_healthy
+    environment:
+      - polaris.persistence.type=relational-jdbc
+      - quarkus.datasource.username=polaris
+      - quarkus.datasource.password=polaris123
+      - quarkus.datasource.jdbc.url=jdbc:postgresql://catalog-db:5432/polaris
+    command: bootstrap -r POLARIS -c POLARIS,root,polaris123
+    networks:
+      - lakehouse
+
+  catalog:
+    image: apache/polaris:latest
+    container_name: polaris
+    depends_on:
+      minio:
+        condition: service_healthy
+      catalog-db:
+        condition: service_healthy 
+      catalog-bootstrap:
+        condition: service_started
+    environment:
+      - polaris.persistence.type=relational-jdbc
+      - quarkus.datasource.username=polaris
+      - quarkus.datasource.password=polaris123
+      - quarkus.datasource.jdbc.url=jdbc:postgresql://catalog-db:5432/polaris
+    ports:
+      - "8181:8181"
+      - "8182:8182"
+    networks:
+      - lakehouse
+    volumes:
+      - polaris-data:/opt/polaris
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8182/q/health"]
+      interval: 10s
+      timeout: 30s
+      retries: 5
+      start_period: 30s
+
+  kafka:
+    image: confluentinc/cp-kafka:latest
+    container_name: kafka
+    environment:
+      - KAFKA_KRAFT_MODE=true
+      - KAFKA_PROCESS_ROLES=controller,broker
+      - KAFKA_NODE_ID=1
+      - KAFKA_CONTROLLER_QUORUM_VOTERS=1@kafka:9093
+      - KAFKA_LISTENERS=PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      - KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      - KAFKA_INTER_BROKER_LISTENER_NAME=PLAINTEXT
+      - KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER
+      - KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092
+      - KAFKA_LOG_DIRS=/var/lib/kafka/data
+      - KAFKA_AUTO_CREATE_TOPICS_ENABLE=true
+      - KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1
+      - KAFKA_LOG_RETENTION_HOURS=168
+      - KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0
+      - CLUSTER_ID=Mk3OEYBSD34fcwNTJENDM2Qk
+      - KAFKA_HEAP_OPTS=-Xmx2G -Xms2G
+    ports:
+      - "9092:9092"
+      - "9093:9093"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    networks:
+      - lakehouse
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--list", "--bootstrap-server", "localhost:9092"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+
+  spark-master:
+    build:
+      context: .
+      dockerfile: docker/spark/Dockerfile
+    container_name: spark-master
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
+    depends_on:
+      minio:
+        condition: service_healthy
+      catalog:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      - SPARK_MODE=master
+      - SPARK_MASTER_HOST=spark-master
+      - SPARK_MASTER_PORT=7077
+      - SPARK_MASTER_WEBUI_PORT=8080
+      - PYSPARK_PYTHON=python3
+    ports:
+      - "7077:7077"
+      - "8080:8080"
+    volumes:
+      - ./:/workspace/cnc
+      - ivy2-cache:/opt/spark/.ivy2
+    networks:
+      - lakehouse
+
+  spark-worker:
+    build:
+      context: .
+      dockerfile: docker/spark/Dockerfile
+    container_name: spark-worker
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+    depends_on:
+      - spark-master
+    environment:
+      - SPARK_MODE=worker
+      - SPARK_MASTER_URL=spark://spark-master:7077
+      - SPARK_WORKER_MEMORY=4G
+      - SPARK_WORKER_CORES=2
+      - PYSPARK_PYTHON=python3
+    volumes:
+      - ./:/workspace/cnc
+      - ivy2-cache:/opt/spark/.ivy2
+    networks:
+      - lakehouse
+
+  # simulator:
+  #   image: python:3.12-slim
+  #   container_name: data-simulator
+  #   depends_on:
+  #     - kafka
+  #   environment:
+  #     - PYTHONPATH=/workspace/cnc/simulator
+  #     - KAFKA_BROKER=kafka:9092
+  #     - KAFKA_TOPIC_TELEMETRY=${KAFKA_TOPIC_TELEMETRY}
+  #     - KAFKA_TOPIC_FAILURES=${KAFKA_TOPIC_FAILURES}
+  #     - KAFKA_TOPIC_MAINTENANCE=${KAFKA_TOPIC_MAINTENANCE}
+  #     - KAFKA_TOPIC_QUALITY=${KAFKA_TOPIC_QUALITY}
+  #     - KAFKA_TOPIC_ORDERS=${KAFKA_TOPIC_ORDERS}
+  #     - KAFKA_TOPIC_ALERTS=${KAFKA_TOPIC_ALERTS}
+  #     - SIMULATOR_EVENT_RATE_PER_SECOND=${SIMULATOR_EVENT_RATE_PER_SECOND}
+  #     - SIMULATOR_FAILURE_PROBABILITY=${SIMULATOR_FAILURE_PROBABILITY}
+  #     - SIMULATOR_QUALITY_PROBABILITY=${SIMULATOR_QUALITY_PROBABILITY}
+  #     - SIMULATOR_ORDER_PROBABILITY=${SIMULATOR_ORDER_PROBABILITY}
+  #     - SIMULATOR_MAINTENANCE_PROBABILITY=${SIMULATOR_MAINTENANCE_PROBABILITY}
+  #   command: ["python3", "-m", "simulator.main"]
+  #   volumes:
+  #     - ./services/simulator:/workspace/cnc/simulator
+  #   networks:
+  #     - lakehouse
+  #   entrypoint: ["python3", "-m", "pip", "install", "requirements.txt"]
+
+
+networks:
+  lakehouse:
+    driver: bridge
+
+
+volumes:
+  postgres-data:
+  kafka-data:
+  ivy2-cache:
+  polaris-data:

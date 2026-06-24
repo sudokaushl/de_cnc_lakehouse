@@ -1,0 +1,4 @@
+kafka-python
+faker
+python-dotenv
+tenacity

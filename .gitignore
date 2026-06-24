@@ -1,0 +1,72 @@
+# Logs
+logs/*
+!logs/.gitkeep
+*.log
+
+# Spark / Derby
+derby.log
+metastore_db/
+
+# Terraform
+*.tfstate
+*.tfstate.backup
+tf.log
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Environment
+.env
+.env.local
+
+# Spark
+spark-warehouse/
+
+# Python packaging
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+MANIFEST
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Testing & linting
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.hypothesis/
+.coverage
+.coverage.*
+coverage/
+htmlcov/
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Build output
+target/
+
+# Docker
+.docker/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Jupyter
+.ipynb_checkpoints/
